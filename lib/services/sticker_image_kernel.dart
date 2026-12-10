@@ -134,25 +134,21 @@ img.Image _applyWhiteOutline(img.Image src, int radius, int alphaThreshold) {
 
   final out = img.Image(width: outW, height: outH, numChannels: 4);
   for (var y = 0; y < outH; y++) {
-    final rowOffset = y * outW;
+    final row = y * outW;
     for (var x = 0; x < outW; x++) {
-      if (mask[rowOffset + x] == 1) {
-        out.setPixelRgba(x, y, 255, 255, 255, 255);
-        continue;
-      }
-      var hit = false;
+      if (mask[row + x] != 1) continue;
+      out.setPixelRgba(x, y, 255, 255, 255, 255);
+      final isEdge = (x == 0 || mask[row + x - 1] == 0) ||
+          (x == outW - 1 || mask[row + x + 1] == 0) ||
+          (y == 0 || mask[row - outW + x] == 0) ||
+          (y == outH - 1 || mask[row + outW + x] == 0);
+      if (!isEdge) continue;
       for (var i = 0; i < offsets.length; i += 2) {
         final nx = x + offsets[i];
         final ny = y + offsets[i + 1];
         if (nx >= 0 && nx < outW && ny >= 0 && ny < outH) {
-          if (mask[ny * outW + nx] == 1) {
-            hit = true;
-            break;
-          }
+          out.setPixelRgba(nx, ny, 255, 255, 255, 255);
         }
-      }
-      if (hit) {
-        out.setPixelRgba(x, y, 255, 255, 255, 255);
       }
     }
   }

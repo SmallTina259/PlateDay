@@ -67,10 +67,10 @@ class FoodSegmentationService {
   static const String _modelAssetPath = 'assets/models/u2netp.onnx';
 
   final OnnxRuntime _ort = OnnxRuntime();
-  OrtSession? _session;
+  Future<OrtSession>? _sessionFuture;
 
-  Future<OrtSession> _getSession() async {
-    return _session ??= await _ort.createSessionFromAsset(
+  Future<OrtSession> _getSession() {
+    return _sessionFuture ??= _ort.createSessionFromAsset(
       _modelAssetPath,
       options: OrtSessionOptions(intraOpNumThreads: 2),
     );
@@ -178,9 +178,10 @@ class FoodSegmentationService {
   }
 
   Future<void> dispose() async {
-    final session = _session;
-    _session = null;
-    if (session != null) {
+    final future = _sessionFuture;
+    _sessionFuture = null;
+    if (future != null) {
+      final session = await future;
       await session.close();
     }
   }

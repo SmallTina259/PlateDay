@@ -13,7 +13,7 @@ import '../../services/sticker_processor_service.dart';
 import '../../services/u2netp_preprocess.dart';
 import '../../theme/plateday_theme.dart';
 import '../../widgets/plate_common_widgets.dart';
-import '../sticker_lab_widgets.dart';
+import 'sticker_preview_card.dart';
 import 'sticker_refine_bar.dart';
 import 'sticker_refine_canvas.dart';
 
@@ -47,6 +47,7 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
   double _threshold = 0.22;
   double _brushRadiusRatio = 0.055;
   final List<MaskBrushStroke> _strokes = [];
+  int _refineSeq = 0;
 
   @override
   void initState() {
@@ -64,7 +65,12 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
   }
 
   Future<void> _pickAndSegment(ImageSource source) async {
-    final picked = await _picker.pickImage(source: source);
+    final picked = await _picker.pickImage(
+      source: source,
+      maxWidth: 1600,
+      maxHeight: 1600,
+      imageQuality: 92,
+    );
     if (picked == null || !mounted) return;
 
     setState(() {
@@ -133,17 +139,25 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
   Future<void> _applyRefinement({bool rebuildSticker = false}) async {
     final seg = _segResult;
     if (seg == null) return;
-    final refinedPng = await ref
-        .read(foodSegmentationServiceProvider)
-        .refineForeground(
-          baseResult: seg,
-          threshold: _threshold,
-          strokes: List<MaskBrushStroke>.of(_strokes),
-        );
-    if (!mounted) return;
-    setState(() => _foregroundPngBytes = refinedPng);
-    if (rebuildSticker) {
-      await _renderPreview();
+    final seq = ++_refineSeq;
+    try {
+      final refinedPng = await ref
+          .read(foodSegmentationServiceProvider)
+          .refineForeground(
+            baseResult: seg,
+            threshold: _threshold,
+            strokes: List<MaskBrushStroke>.of(_strokes),
+          );
+      if (!mounted || seq != _refineSeq) return;
+      setState(() => _foregroundPngBytes = refinedPng);
+      if (rebuildSticker) {
+        await _renderPreview();
+      }
+    } catch (e) {
+      if (!mounted || seq != _refineSeq) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('$e')),
+      );
     }
   }
 
@@ -240,6 +254,9 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
             ),
             Expanded(
               child: ListView(
+                physics: _isRefining
+                    ? const NeverScrollableScrollPhysics()
+                    : null,
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
                 children: [
                   SizedBox(

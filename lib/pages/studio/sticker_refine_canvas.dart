@@ -85,6 +85,7 @@ class _StickerRefineCanvasState extends State<StickerRefineCanvas> {
                       onPanStart: (d) => _addPoint(d.localPosition, boxSize),
                       onPanUpdate: (d) => _addPoint(d.localPosition, boxSize),
                       onPanEnd: (_) => _commitStroke(boxSize),
+                      onPanCancel: () => setState(() => _activePoints.clear()),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(12),
                         child: Stack(

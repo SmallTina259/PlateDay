@@ -166,21 +166,24 @@ Uint8List applyMaskWithRefinements(MaskApplyRequest req) {
     _paintStrokeOnMask(alphaMap, w, h, stroke);
   }
 
+  final rgbaCopy = Uint8List.fromList(req.rgbaBytes);
+  var foregroundPixels = 0;
+  for (var i = 0; i < alphaMap.length; i++) {
+    final a = alphaMap[i];
+    if (a > 24) foregroundPixels++;
+    rgbaCopy[i * 4 + 3] = a;
+  }
+
+  if (foregroundPixels == 0) {
+    throw const FormatException('当前没有保留任何食物前景，请调低边缘松紧或点重置');
+  }
+
   final out = img.Image.fromBytes(
     width: w,
     height: h,
-    bytes: Uint8List.fromList(req.rgbaBytes).buffer,
+    bytes: rgbaCopy.buffer,
     numChannels: 4,
   );
-
-  var idx = 0;
-  for (var y = 0; y < h; y++) {
-    for (var x = 0; x < w; x++) {
-      final a = alphaMap[idx++];
-      final p = out.getPixel(x, y);
-      out.setPixelRgba(x, y, p.r, p.g, p.b, a);
-    }
-  }
   return Uint8List.fromList(img.encodePng(out, level: 2));
 }
 

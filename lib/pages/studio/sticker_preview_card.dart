@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/plateday_theme.dart';
+import '../../theme/plateday_theme.dart';
 
 /// 贴纸预览卡片：暖象牙发丝线容器，展示空态、加载态或带暖影的透明食物贴纸。
 class StickerPreviewCard extends StatelessWidget {
@@ -34,9 +34,7 @@ class StickerPreviewCard extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       child: Column(
         children: [
-          Expanded(
-            child: Center(child: _buildBody()),
-          ),
+          Expanded(child: Center(child: _buildBody())),
           if (metaSummary != null) ...[
             const SizedBox(height: 12),
             const Divider(height: 1, color: PlateColors.hairline),
@@ -117,60 +115,6 @@ class StickerPreviewCard extends StatelessWidget {
           ],
         ),
         child: Image.memory(previewBytes!, fit: BoxFit.contain),
-      ),
-    );
-  }
-}
-
-/// 下沉胶囊按钮（用于非主操作与选项切换）。
-class SunkChipButton extends StatelessWidget {
-  const SunkChipButton({
-    super.key,
-    required this.label,
-    required this.onTap,
-    this.icon,
-    this.selected = false,
-  });
-
-  final String label;
-  final VoidCallback? onTap;
-  final IconData? icon;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: selected ? PlateColors.surfaceSunk : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: selected ? PlateColors.ink : PlateColors.hairline,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Icon(
-                icon,
-                size: 16,
-                color: selected ? PlateColors.ink : PlateColors.secondary,
-              ),
-              const SizedBox(width: 6),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                color: selected ? PlateColors.ink : PlateColors.secondary,
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
