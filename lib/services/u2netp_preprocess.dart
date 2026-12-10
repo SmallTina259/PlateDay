@@ -69,7 +69,7 @@ class MaskApplyRequest {
   final List<MaskBrushStroke> strokes;
 }
 
-/// 在后台 Isolate 中完成图片解码、EXIF 方向纠正、缩放与 U2NetP NCHW 归一化。
+/// 在后台 Isolate 中完成图片解码、EXIF 方向纠正、缩放与 U2NetP NHWC 归一化。
 U2NetPreprocessOutput preprocessForU2NetP(Uint8List rawImageBytes) {
   final decoded = img.decodeImage(rawImageBytes);
   if (decoded == null) {
@@ -85,16 +85,14 @@ U2NetPreprocessOutput preprocessForU2NetP(Uint8List rawImageBytes) {
     interpolation: img.Interpolation.linear,
   );
 
-  const planeSize = u2netInputSize * u2netInputSize;
-  final tensor = Float32List(3 * planeSize);
+  final tensor = Float32List(u2netInputSize * u2netInputSize * 3);
   var idx = 0;
   for (var y = 0; y < u2netInputSize; y++) {
     for (var x = 0; x < u2netInputSize; x++) {
       final p = resized.getPixel(x, y);
-      tensor[idx] = (p.r / 255.0 - 0.485) / 0.229;
-      tensor[planeSize + idx] = (p.g / 255.0 - 0.456) / 0.224;
-      tensor[2 * planeSize + idx] = (p.b / 255.0 - 0.406) / 0.225;
-      idx++;
+      tensor[idx++] = (p.r / 255.0 - 0.485) / 0.229;
+      tensor[idx++] = (p.g / 255.0 - 0.456) / 0.224;
+      tensor[idx++] = (p.b / 255.0 - 0.406) / 0.225;
     }
   }
 

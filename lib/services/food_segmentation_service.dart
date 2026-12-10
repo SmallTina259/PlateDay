@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter_onnxruntime/flutter_onnxruntime.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tflite_flutter/tflite_flutter.dart';
 
 import 'u2netp_preprocess.dart';
 
@@ -62,17 +62,16 @@ class FoodSegmentationException implements Exception {
       : 'FoodSegmentationException: $message';
 }
 
-/// 跨平台纯离线食物主体分割服务（基于 ONNX Runtime + U²-Netp 轻量模型）。
+/// 跨平台纯离线食物主体分割服务（基于 LiteRT / TFLite + U²-Netp 轻量模型）。
 class FoodSegmentationService {
-  static const String _modelAssetPath = 'assets/models/u2netp.onnx';
+  static const String _modelAssetPath = 'assets/models/u2netp.tflite';
 
-  final OnnxRuntime _ort = OnnxRuntime();
-  Future<OrtSession>? _sessionFuture;
+  Future<Interpreter>? _interpreterFuture;
 
-  Future<OrtSession> _getSession() {
-    return _sessionFuture ??= _ort.createSessionFromAsset(
+  Future<Interpreter> _getInterpreter() {
+    return _interpreterFuture ??= Interpreter.fromAsset(
       _modelAssetPath,
-      options: OrtSessionOptions(intraOpNumThreads: 2),
+      options: InterpreterOptions()..threads = 4,
     );
   }
 
@@ -83,31 +82,13 @@ class FoodSegmentationService {
       throw FoodSegmentationException('图片文件不存在: $imagePath');
     }
 
-    OrtValue? inputTensor;
-    Map<String, OrtValue>? outputs;
     try {
       final rawBytes = await file.readAsBytes();
       final prep = await compute(preprocessForU2NetP, rawBytes);
 
-      final session = await _getSession();
-      final inputName = session.inputNames.first;
-      final outputName = session.outputNames.first;
-
-      inputTensor = await OrtValue.fromList(
-        prep.inputTensor,
-        const [1, 3, u2netInputSize, u2netInputSize],
-      );
-      outputs = await session.run({inputName: inputTensor});
-
-      final outputTensor = outputs[outputName];
-      if (outputTensor == null) {
-        throw const FoodSegmentationException('模型未返回分割掩码输出');
-      }
-
-      final rawMask = await outputTensor.asFlattenedList();
-      final mask320 = Float32List.fromList(
-        rawMask.map((e) => (e as num).toDouble()).toList(growable: false),
-      );
+      final interpreter = await _getInterpreter();
+      final mask320 = Float32List(u2netInputSize * u2netInputSize);
+      interpreter.run(prep.inputTensor.buffer, mask320.buffer);
 
       final baseMask = await compute(
         buildUpscaledBaseMask,
@@ -148,13 +129,6 @@ class FoodSegmentationService {
       rethrow;
     } catch (e) {
       throw FoodSegmentationException('端侧食物分割失败', e);
-    } finally {
-      await inputTensor?.dispose();
-      if (outputs != null) {
-        for (final v in outputs.values) {
-          await v.dispose();
-        }
-      }
     }
   }
 
@@ -178,11 +152,11 @@ class FoodSegmentationService {
   }
 
   Future<void> dispose() async {
-    final future = _sessionFuture;
-    _sessionFuture = null;
+    final future = _interpreterFuture;
+    _interpreterFuture = null;
     if (future != null) {
-      final session = await future;
-      await session.close();
+      final interpreter = await future;
+      interpreter.close();
     }
   }
 }

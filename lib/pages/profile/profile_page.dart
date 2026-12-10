@@ -72,7 +72,7 @@ class ProfilePage extends ConsumerWidget {
                   const _SettingInfoRow(
                     icon: LucideIcons.cpu,
                     title: '离线分割引擎',
-                    trailing: 'ONNX U²-Netp',
+                    trailing: 'LiteRT U²-Netp',
                   ),
                   const Divider(
                     height: 1,
@@ -94,7 +94,7 @@ class ProfilePage extends ConsumerWidget {
                 SizedBox(height: 8),
                 Text('PlateDay', style: PlateText.voice),
                 SizedBox(height: 2),
-                Text('0.0.3 · 暖纸饮食贴纸手账', style: PlateText.meta),
+                Text('0.1.0 · 暖纸饮食贴纸手账', style: PlateText.meta),
               ],
             ),
           ],
