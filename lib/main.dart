@@ -1,7 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'pages/sticker_lab_page.dart';
+import 'app/app_router.dart';
 import 'theme/plateday_theme.dart';
 
 void main() {
@@ -13,11 +13,11 @@ class PlateDayApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
+    return MaterialApp.router(
       title: 'PlateDay',
       debugShowCheckedModeBanner: false,
       theme: buildPlateDayTheme(),
-      home: const StickerLabPage(),
+      routerConfig: appRouter,
     );
   }
 }

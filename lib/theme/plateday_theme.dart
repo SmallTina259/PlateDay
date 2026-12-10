@@ -14,6 +14,74 @@ abstract final class PlateColors {
   static const Color ctaInk = Color(0xFFFAF9F5);
 }
 
+/// 衬线说日常，无衬线做工具。
+abstract final class PlateText {
+  static const List<String> _serifFallback = [
+    'Noto Serif SC',
+    'Songti SC',
+    'STSong',
+    'serif',
+  ];
+
+  static const TextStyle display = TextStyle(
+    fontFamily: 'Noto Serif SC',
+    fontFamilyFallback: _serifFallback,
+    fontSize: 32,
+    height: 1.28,
+    fontWeight: FontWeight.w400,
+    color: PlateColors.ink,
+  );
+
+  static const TextStyle title = TextStyle(
+    fontFamily: 'Noto Serif SC',
+    fontFamilyFallback: _serifFallback,
+    fontSize: 24,
+    height: 1.32,
+    fontWeight: FontWeight.w700,
+    color: PlateColors.ink,
+  );
+
+  static const TextStyle voice = TextStyle(
+    fontFamily: 'Noto Serif SC',
+    fontFamilyFallback: _serifFallback,
+    fontSize: 16,
+    height: 1.6,
+    fontWeight: FontWeight.w400,
+    color: PlateColors.ink,
+  );
+
+  static const TextStyle figure = TextStyle(
+    fontFamily: 'Noto Serif SC',
+    fontFamilyFallback: _serifFallback,
+    fontSize: 56,
+    height: 1.05,
+    letterSpacing: -1.5,
+    fontWeight: FontWeight.w400,
+    color: PlateColors.ink,
+  );
+
+  static const TextStyle rowTitle = TextStyle(
+    fontSize: 16,
+    height: 1.38,
+    fontWeight: FontWeight.w600,
+    color: PlateColors.ink,
+  );
+
+  static const TextStyle body = TextStyle(
+    fontSize: 15,
+    height: 1.48,
+    fontWeight: FontWeight.w400,
+    color: PlateColors.secondary,
+  );
+
+  static const TextStyle meta = TextStyle(
+    fontSize: 13,
+    height: 1.38,
+    fontWeight: FontWeight.w400,
+    color: PlateColors.tertiary,
+  );
+}
+
 ThemeData buildPlateDayTheme() {
   return ThemeData(
     useMaterial3: true,
