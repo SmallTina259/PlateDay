@@ -56,7 +56,7 @@ class FoodSegmentationException implements Exception {
 /// - iOS：预留系统 Vision (`VNGenerateForegroundInstanceMaskRequest`) 桥接通道
 class FoodSegmentationService {
   static const MethodChannel _iosVisionChannel = MethodChannel(
-    'com.foodclip.plateday/vision_segmentation',
+    'com.smalltina259.plateday/vision_segmentation',
   );
 
   SubjectSegmenter? _androidSegmenter;
