@@ -94,7 +94,7 @@ class ProfilePage extends ConsumerWidget {
                 SizedBox(height: 8),
                 Text('PlateDay', style: PlateText.voice),
                 SizedBox(height: 2),
-                Text('1.0.0 · 暖纸饮食贴纸手账', style: PlateText.meta),
+                Text('1.0.1 · 暖纸饮食贴纸手账', style: PlateText.meta),
               ],
             ),
           ],

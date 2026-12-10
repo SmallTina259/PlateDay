@@ -25,15 +25,27 @@ class SegmentedSubject {
   int get area => width * height;
 }
 
-/// 食物分割结果。
+/// 食物分割结果，包含默认阈值前景 PNG 及用于实时微调的原始 RGBA 与连续概率掩码。
 class FoodSegmentationResult {
   const FoodSegmentationResult({
     required this.foregroundPngBytes,
     required this.subjects,
+    required this.rgbaBytes,
+    required this.baseMask,
+    required this.width,
+    required this.height,
   });
 
   final Uint8List foregroundPngBytes;
   final List<SegmentedSubject> subjects;
+
+  /// 已纠正 EXIF 方向的源图 RGBA 字节（供微调画布复用，避免重复推理）。
+  final Uint8List rgbaBytes;
+
+  /// 模型输出的连续概率掩码（0..255，width * height）。
+  final Uint8List baseMask;
+  final int width;
+  final int height;
 
   bool get hasMultipleSubjects => subjects.length > 1;
 }
@@ -51,8 +63,6 @@ class FoodSegmentationException implements Exception {
 }
 
 /// 跨平台纯离线食物主体分割服务（基于 ONNX Runtime + U²-Netp 轻量模型）。
-///
-/// 不依赖 Google Play 服务，Android / iOS / 桌面端离线开箱即用。
 class FoodSegmentationService {
   static const String _modelAssetPath = 'assets/models/u2netp.onnx';
 
@@ -66,7 +76,7 @@ class FoodSegmentationService {
     );
   }
 
-  /// 从本地图片路径离线分割出食物主体。
+  /// 从本地图片路径离线分割出食物主体，并返回可实时微调的连续掩码。
   Future<FoodSegmentationResult> segmentFromFile(String imagePath) async {
     final file = File(imagePath);
     if (!await file.exists()) {
@@ -99,18 +109,31 @@ class FoodSegmentationService {
         rawMask.map((e) => (e as num).toDouble()).toList(growable: false),
       );
 
-      final pngBytes = await compute(
-        applyU2NetMaskToPng,
-        U2NetPostprocessRequest(
-          rgbaBytes: prep.rgbaBytes,
+      final baseMask = await compute(
+        buildUpscaledBaseMask,
+        U2NetMaskBuildRequest(
           width: prep.width,
           height: prep.height,
           mask320: mask320,
         ),
       );
 
+      final pngBytes = await compute(
+        applyMaskWithRefinements,
+        MaskApplyRequest(
+          rgbaBytes: prep.rgbaBytes,
+          baseMask: baseMask,
+          width: prep.width,
+          height: prep.height,
+        ),
+      );
+
       return FoodSegmentationResult(
         foregroundPngBytes: pngBytes,
+        rgbaBytes: prep.rgbaBytes,
+        baseMask: baseMask,
+        width: prep.width,
+        height: prep.height,
         subjects: [
           SegmentedSubject(
             startX: 0,
@@ -133,6 +156,25 @@ class FoodSegmentationService {
         }
       }
     }
+  }
+
+  /// 基于已有的连续概率掩码，快速应用「边缘阈值」和「擦除/补回画笔」生成新前景 PNG。
+  Future<Uint8List> refineForeground({
+    required FoodSegmentationResult baseResult,
+    required double threshold,
+    required List<MaskBrushStroke> strokes,
+  }) {
+    return compute(
+      applyMaskWithRefinements,
+      MaskApplyRequest(
+        rgbaBytes: baseResult.rgbaBytes,
+        baseMask: baseResult.baseMask,
+        width: baseResult.width,
+        height: baseResult.height,
+        threshold: threshold,
+        strokes: strokes,
+      ),
+    );
   }
 
   Future<void> dispose() async {

@@ -10,9 +10,12 @@ import '../../models/meal_entry.dart';
 import '../../providers/meal_providers.dart';
 import '../../services/food_segmentation_service.dart';
 import '../../services/sticker_processor_service.dart';
+import '../../services/u2netp_preprocess.dart';
 import '../../theme/plateday_theme.dart';
 import '../../widgets/plate_common_widgets.dart';
 import '../sticker_lab_widgets.dart';
+import 'sticker_refine_bar.dart';
+import 'sticker_refine_canvas.dart';
 
 /// 制作贴纸工作台：拍照/选图 -> 离线 AI 分割 -> 餐次与备注 -> 收进今日餐盘。
 class StickerStudioPage extends ConsumerStatefulWidget {
@@ -31,11 +34,19 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
   String _busyLabel = '';
   String? _errorMessage;
   String? _sourceImagePath;
+  FoodSegmentationResult? _segResult;
   Uint8List? _foregroundPngBytes;
   Uint8List? _previewBytes;
   String? _metaSummary;
   late MealType _mealType;
   bool _addWhiteBorder = true;
+
+  // 微调状态
+  bool _isRefining = false;
+  bool _isRestoreMode = false;
+  double _threshold = 0.22;
+  double _brushRadiusRatio = 0.055;
+  final List<MaskBrushStroke> _strokes = [];
 
   @override
   void initState() {
@@ -61,9 +72,13 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
       _busyLabel = '正在离线抠出食物主体…';
       _errorMessage = null;
       _sourceImagePath = picked.path;
+      _segResult = null;
       _foregroundPngBytes = null;
       _previewBytes = null;
       _metaSummary = null;
+      _isRefining = false;
+      _threshold = 0.22;
+      _strokes.clear();
     });
 
     final sw = Stopwatch()..start();
@@ -73,6 +88,7 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
           .segmentFromFile(picked.path);
       sw.stop();
       if (!mounted) return;
+      _segResult = seg;
       _foregroundPngBytes = seg.foregroundPngBytes;
       await _renderPreview(segMs: sw.elapsedMilliseconds);
     } catch (e) {
@@ -111,6 +127,33 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
         _isBusy = false;
         _errorMessage = '贴纸预览生成失败：$e';
       });
+    }
+  }
+
+  Future<void> _applyRefinement({bool rebuildSticker = false}) async {
+    final seg = _segResult;
+    if (seg == null) return;
+    final refinedPng = await ref
+        .read(foodSegmentationServiceProvider)
+        .refineForeground(
+          baseResult: seg,
+          threshold: _threshold,
+          strokes: List<MaskBrushStroke>.of(_strokes),
+        );
+    if (!mounted) return;
+    setState(() => _foregroundPngBytes = refinedPng);
+    if (rebuildSticker) {
+      await _renderPreview();
+    }
+  }
+
+  Future<void> _toggleRefineMode() async {
+    if (_segResult == null) return;
+    if (_isRefining) {
+      setState(() => _isRefining = false);
+      await _renderPreview();
+    } else {
+      setState(() => _isRefining = true);
     }
   }
 
@@ -200,20 +243,73 @@ class _StickerStudioPageState extends ConsumerState<StickerStudioPage> {
                 padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
                 children: [
                   SizedBox(
-                    height: 260,
-                    child: StickerPreviewCard(
-                      isBusy: _isBusy,
-                      busyLabel: _busyLabel,
-                      previewBytes: _previewBytes,
-                      errorMessage: _errorMessage,
-                      metaSummary: _metaSummary,
-                    ),
+                    height: _isRefining ? 300 : 260,
+                    child: _isRefining &&
+                            _segResult != null &&
+                            _sourceImagePath != null &&
+                            _foregroundPngBytes != null
+                        ? StickerRefineCanvas(
+                            sourceImagePath: _sourceImagePath!,
+                            foregroundPngBytes: _foregroundPngBytes!,
+                            imageWidth: _segResult!.width,
+                            imageHeight: _segResult!.height,
+                            isRestoreMode: _isRestoreMode,
+                            brushRadiusRatio: _brushRadiusRatio,
+                            onStrokeCompleted: (stroke) {
+                              setState(() => _strokes.add(stroke));
+                              _applyRefinement();
+                            },
+                          )
+                        : StickerPreviewCard(
+                            isBusy: _isBusy,
+                            busyLabel: _busyLabel,
+                            previewBytes: _previewBytes,
+                            errorMessage: _errorMessage,
+                            metaSummary: _metaSummary,
+                          ),
                   ),
-                  const SizedBox(height: 18),
+                  if (_isRefining) ...[
+                    const SizedBox(height: 12),
+                    StickerRefineBar(
+                      isRestoreMode: _isRestoreMode,
+                      threshold: _threshold,
+                      brushRadiusRatio: _brushRadiusRatio,
+                      canUndo: _strokes.isNotEmpty,
+                      canReset:
+                          _strokes.isNotEmpty || (_threshold - 0.22).abs() > 0.01,
+                      onModeChanged: (restore) =>
+                          setState(() => _isRestoreMode = restore),
+                      onThresholdChanged: (v) => setState(() => _threshold = v),
+                      onThresholdChangeEnd: (_) => _applyRefinement(),
+                      onBrushSizeChanged: (v) =>
+                          setState(() => _brushRadiusRatio = v),
+                      onUndo: () {
+                        setState(() => _strokes.removeLast());
+                        _applyRefinement();
+                      },
+                      onReset: () {
+                        setState(() {
+                          _strokes.clear();
+                          _threshold = 0.22;
+                        });
+                        _applyRefinement();
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 16),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: [
+                      if (_segResult != null)
+                        PlateChip(
+                          icon: _isRefining
+                              ? LucideIcons.check
+                              : LucideIcons.slidersHorizontal,
+                          label: _isRefining ? '完成微调' : '微调边缘',
+                          selected: _isRefining,
+                          onTap: _isBusy ? null : _toggleRefineMode,
+                        ),
                       for (final type in MealType.values)
                         PlateChip(
                           label: type.label,

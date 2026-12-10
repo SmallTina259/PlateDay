@@ -5,7 +5,24 @@ import 'package:image/image.dart' as img;
 
 const int u2netInputSize = 320;
 
-/// 预处理结果：供 ONNX 推理的 NCHW Float32 张量 + 已纠正方向的 RGBA 源图字节。
+/// 单条手绘微调笔画（使用 0..1 归一化坐标，避免不同分辨率错位）。
+class MaskBrushStroke {
+  const MaskBrushStroke({
+    required this.points,
+    required this.radiusRatio,
+    required this.isRestore,
+  });
+
+  /// 连续点位 [x0, y0, x1, y1, ...]，取值范围 0.0 ~ 1.0。
+  final List<double> points;
+
+  /// 画笔半径占图像宽度的比例。
+  final double radiusRatio;
+
+  /// true = 补回原图前景；false = 擦掉多余区域。
+  final bool isRestore;
+}
+
 class U2NetPreprocessOutput {
   const U2NetPreprocessOutput({
     required this.inputTensor,
@@ -20,19 +37,36 @@ class U2NetPreprocessOutput {
   final int height;
 }
 
-/// 后处理入参：源图 RGBA + 模型输出的 320x320 显著性概率图。
-class U2NetPostprocessRequest {
-  const U2NetPostprocessRequest({
-    required this.rgbaBytes,
+class U2NetMaskBuildRequest {
+  const U2NetMaskBuildRequest({
     required this.width,
     required this.height,
     required this.mask320,
   });
 
-  final Uint8List rgbaBytes;
   final int width;
   final int height;
   final Float32List mask320;
+}
+
+class MaskApplyRequest {
+  const MaskApplyRequest({
+    required this.rgbaBytes,
+    required this.baseMask,
+    required this.width,
+    required this.height,
+    this.threshold = 0.22,
+    this.strokes = const [],
+  });
+
+  final Uint8List rgbaBytes;
+  final Uint8List baseMask;
+  final int width;
+  final int height;
+
+  /// 边缘松紧阈值（0.05 ~ 0.65，越高越收紧，越低越保留浅色边缘）。
+  final double threshold;
+  final List<MaskBrushStroke> strokes;
 }
 
 /// 在后台 Isolate 中完成图片解码、EXIF 方向纠正、缩放与 U2NetP NCHW 归一化。
@@ -51,26 +85,15 @@ U2NetPreprocessOutput preprocessForU2NetP(Uint8List rawImageBytes) {
     interpolation: img.Interpolation.linear,
   );
 
-  // U2NetP 预处理：先除以最大像素值，再按 ImageNet 均值与标准差归一化（NCHW）
   const planeSize = u2netInputSize * u2netInputSize;
   final tensor = Float32List(3 * planeSize);
-  const meanR = 0.485;
-  const meanG = 0.456;
-  const meanB = 0.406;
-  const stdR = 0.229;
-  const stdG = 0.224;
-  const stdB = 0.225;
-
   var idx = 0;
   for (var y = 0; y < u2netInputSize; y++) {
     for (var x = 0; x < u2netInputSize; x++) {
       final p = resized.getPixel(x, y);
-      final r = p.r / 255.0;
-      final g = p.g / 255.0;
-      final b = p.b / 255.0;
-      tensor[idx] = (r - meanR) / stdR;
-      tensor[planeSize + idx] = (g - meanG) / stdG;
-      tensor[2 * planeSize + idx] = (b - meanB) / stdB;
+      tensor[idx] = (p.r / 255.0 - 0.485) / 0.229;
+      tensor[planeSize + idx] = (p.g / 255.0 - 0.456) / 0.224;
+      tensor[2 * planeSize + idx] = (p.b / 255.0 - 0.406) / 0.225;
       idx++;
     }
   }
@@ -84,8 +107,8 @@ U2NetPreprocessOutput preprocessForU2NetP(Uint8List rawImageBytes) {
   );
 }
 
-/// 在后台 Isolate 中把 320x320 概率图归一化、双线性放大并写入源图 Alpha 通道。
-Uint8List applyU2NetMaskToPng(U2NetPostprocessRequest req) {
+/// 将 320x320 模型概率图归一化并双线性放大到源图尺寸，返回 0..255 连续概率掩码。
+Uint8List buildUpscaledBaseMask(U2NetMaskBuildRequest req) {
   var minVal = double.infinity;
   var maxVal = double.negativeInfinity;
   for (final v in req.mask320) {
@@ -94,7 +117,6 @@ Uint8List applyU2NetMaskToPng(U2NetPostprocessRequest req) {
   }
   final range = (maxVal - minVal) > 1e-6 ? (maxVal - minVal) : 1.0;
 
-  // 先生成 320x320 灰度掩码，再用双线性插值放大到源图尺寸，边缘更平滑
   final maskImg = img.Image(
     width: u2netInputSize,
     height: u2netInputSize,
@@ -104,41 +126,115 @@ Uint8List applyU2NetMaskToPng(U2NetPostprocessRequest req) {
   for (var y = 0; y < u2netInputSize; y++) {
     for (var x = 0; x < u2netInputSize; x++) {
       final norm = ((req.mask320[i++] - minVal) / range).clamp(0.0, 1.0);
-      // 软阈值去雾：过滤极淡背景噪点，保留边缘抗锯齿
-      final clean = ((norm - 0.18) / (0.82 - 0.18)).clamp(0.0, 1.0);
-      maskImg.setPixelR(x, y, (clean * 255).round());
+      maskImg.setPixelR(x, y, (norm * 255).round());
     }
   }
 
-  final upscaledMask = img.copyResize(
+  final upscaled = img.copyResize(
     maskImg,
     width: req.width,
     height: req.height,
     interpolation: img.Interpolation.linear,
   );
 
+  final out = Uint8List(req.width * req.height);
+  var k = 0;
+  for (var y = 0; y < req.height; y++) {
+    for (var x = 0; x < req.width; x++) {
+      out[k++] = upscaled.getPixel(x, y).r.toInt();
+    }
+  }
+  return out;
+}
+
+/// 根据「边缘阈值」与「手绘擦除/补回笔画」快速合成带透明通道的新前景 PNG。
+Uint8List applyMaskWithRefinements(MaskApplyRequest req) {
+  final w = req.width;
+  final h = req.height;
+  final low = req.threshold.clamp(0.02, 0.75);
+  final high = (low + 0.35).clamp(low + 0.1, 0.98);
+  final span = high - low;
+
+  final alphaMap = Uint8List(w * h);
+  for (var i = 0; i < alphaMap.length; i++) {
+    final norm = req.baseMask[i] / 255.0;
+    final clean = ((norm - low) / span).clamp(0.0, 1.0);
+    alphaMap[i] = (clean * 255).round();
+  }
+
+  for (final stroke in req.strokes) {
+    _paintStrokeOnMask(alphaMap, w, h, stroke);
+  }
+
   final out = img.Image.fromBytes(
-    width: req.width,
-    height: req.height,
-    bytes: req.rgbaBytes.buffer,
+    width: w,
+    height: h,
+    bytes: Uint8List.fromList(req.rgbaBytes).buffer,
     numChannels: 4,
   );
 
-  var foregroundPixels = 0;
-  for (var y = 0; y < req.height; y++) {
-    for (var x = 0; x < req.width; x++) {
-      final alpha = upscaledMask.getPixel(x, y).r.toInt();
-      if (alpha > 24) foregroundPixels++;
+  var idx = 0;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final a = alphaMap[idx++];
       final p = out.getPixel(x, y);
-      out.setPixelRgba(x, y, p.r, p.g, p.b, alpha);
+      out.setPixelRgba(x, y, p.r, p.g, p.b, a);
+    }
+  }
+  return Uint8List.fromList(img.encodePng(out, level: 2));
+}
+
+void _paintStrokeOnMask(
+  Uint8List alphaMap,
+  int w,
+  int h,
+  MaskBrushStroke stroke,
+) {
+  final pts = stroke.points;
+  if (pts.length < 2) return;
+  final radius = math.max(3, (stroke.radiusRatio * w).round());
+  final r2 = radius * radius;
+  final value = stroke.isRestore ? 255 : 0;
+
+  void stampCircle(int cx, int cy) {
+    final minX = math.max(0, cx - radius);
+    final maxX = math.min(w - 1, cx + radius);
+    final minY = math.max(0, cy - radius);
+    final maxY = math.min(h - 1, cy + radius);
+    for (var y = minY; y <= maxY; y++) {
+      final dy = y - cy;
+      final row = y * w;
+      for (var x = minX; x <= maxX; x++) {
+        final dx = x - cx;
+        if (dx * dx + dy * dy <= r2) {
+          alphaMap[row + x] = value;
+        }
+      }
     }
   }
 
-  if (foregroundPixels < math.max(64, (req.width * req.height * 0.002).round())) {
-    throw const FormatException('未在图片中识别到清晰的食物主体');
-  }
+  var prevX = (pts[0] * w).round();
+  var prevY = (pts[1] * h).round();
+  stampCircle(prevX, prevY);
 
-  return Uint8List.fromList(img.encodePng(out, level: 2));
+  final step = math.max(1.0, radius * 0.4);
+  for (var i = 2; i + 1 < pts.length; i += 2) {
+    final nextX = (pts[i] * w).round();
+    final nextY = (pts[i + 1] * h).round();
+    final dx = (nextX - prevX).toDouble();
+    final dy = (nextY - prevY).toDouble();
+    final dist = math.sqrt(dx * dx + dy * dy);
+    final segments = math.max(1, (dist / step).ceil());
+    for (var s = 1; s <= segments; s++) {
+      final t = s / segments;
+      stampCircle(
+        (prevX + (nextX - prevX) * t).round(),
+        (prevY + (nextY - prevY) * t).round(),
+      );
+    }
+    prevX = nextX;
+    prevY = nextY;
+  }
 }
 
 img.Image _capMaxDimension(img.Image src, int maxDim) {
